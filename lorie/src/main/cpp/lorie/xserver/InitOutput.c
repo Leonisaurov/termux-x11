@@ -937,17 +937,28 @@ static void loriePerformVblanks(void) {
 
 Bool loriePresentFlip(__unused RRCrtcPtr crtc, __unused uint64_t event_id, __unused uint64_t target_msc, PixmapPtr pixmap, __unused Bool sync_flip) {
     LoriePixmapPriv* priv = (LoriePixmapPriv*) exaGetPixmapDriverPrivate(pixmap);
+    if (lorieServerDebugEnabled)
+        log(INFO, "FLIP-DBG enter priv=%p buf=%p mem=%d root=%dx%d pix=%dx%d",
+            (void*)priv, priv ? (void*)priv->buffer : NULL, priv ? (int)priv->mem : -1,
+            pvfb->root.width, pvfb->root.height,
+            pixmap->drawable.width, pixmap->drawable.height);
     if (!priv || !priv->buffer || priv->mem || pvfb->root.width != pixmap->drawable.width || pvfb->root.height != pixmap->drawable.height)
         return FALSE;
 
     const LorieBuffer_Desc *desc = LorieBuffer_description(priv->buffer);
     char *forceFlip = getenv("TERMUX_X11_FORCE_FLIP");
+    if (lorieServerDebugEnabled)
+        log(INFO, "FLIP-DBG type=%d imported=%d force=%s", (int)desc->type,
+            (int)priv->imported, forceFlip ? forceFlip : "(null)");
     if (desc->type == LORIEBUFFER_FD && priv->imported && !(forceFlip && strcmp(forceFlip, "1") == 0))
         return FALSE; // For some reason it does not work fine with turnip.
 
     // Regular buffers can not be shared to activity, we must explicitly convert LorieBuffer to FD or AHardwareBuffer
     lorieEnsureGpuSampleable(pixmap, pvfb->root.legacyDrawing ? LORIEBUFFER_FD : LORIEBUFFER_AHARDWAREBUFFER);
 
+    if (lorieServerDebugEnabled)
+        log(INFO, "FLIP-DBG after-ensure type=%d legacy=%d", (int)desc->type,
+            (int)pvfb->root.legacyDrawing);
     if (desc->type != LORIEBUFFER_FD && desc->type != LORIEBUFFER_AHARDWAREBUFFER)
         return FALSE;
 
