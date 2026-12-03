@@ -46,10 +46,7 @@ jobs:
         run: git submodule update --init --recursive --jobs 8 --depth 1
 
       # El parche se entrega en ci/termux-x11-direct-flip/ dentro del fork.
-      - name: Apply direct-flip server patch
-        run: |
-          git apply --check ci/termux-x11-direct-flip/0001-lorie-direct-flip-root-ahb.patch
-          git apply ci/termux-x11-direct-flip/0001-lorie-direct-flip-root-ahb.patch
+      # El parche ya esta aplicado en la rama direct-flip-ahb; no reaplicar.
 
       # Coexistencia con el Termux:X11 instalado: another applicationId.
       # El CLASS_ID de shell-loader sigue apuntando a com.termux.x11.CmdEntryPoint
