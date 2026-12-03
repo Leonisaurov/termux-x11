@@ -938,8 +938,8 @@ static void loriePerformVblanks(void) {
 Bool loriePresentFlip(__unused RRCrtcPtr crtc, __unused uint64_t event_id, __unused uint64_t target_msc, PixmapPtr pixmap, __unused Bool sync_flip) {
     LoriePixmapPriv* priv = (LoriePixmapPriv*) exaGetPixmapDriverPrivate(pixmap);
     if (lorieServerDebugEnabled)
-        log(INFO, "FLIP-DBG enter priv=%p buf=%p mem=%d root=%dx%d pix=%dx%d",
-            (void*)priv, priv ? (void*)priv->buffer : NULL, priv ? (int)priv->mem : -1,
+        log(INFO, "FLIP-DBG enter priv=%p buf=%p mem=%p root=%dx%d pix=%dx%d",
+            (void*)priv, priv ? (void*)priv->buffer : NULL, priv ? (void*)priv->mem : NULL,
             pvfb->root.width, pvfb->root.height,
             pixmap->drawable.width, pixmap->drawable.height);
     if (!priv || !priv->buffer || priv->mem || pvfb->root.width != pixmap->drawable.width || pvfb->root.height != pixmap->drawable.height)
