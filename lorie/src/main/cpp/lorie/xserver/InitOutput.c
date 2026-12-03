@@ -952,6 +952,21 @@ Bool loriePresentFlip(__unused RRCrtcPtr crtc, __unused uint64_t event_id, __unu
         return FALSE;
 
     lorieRegisterBuffer(priv->buffer);
+
+    /* A flip swaps the root pixmap between two choreographer ticks. lorieRedraw
+     * normally publishes state->rootWindowTextureID, but a Present flip can
+     * happen after that tick, leaving the renderer sampling the previous root
+     * buffer (black screen even though the X server accepted the flip). Publish
+     * the new AHB as the root texture and request a redraw right here. */
+    lorieRequestLockTake();
+    pvfb->state->rootWindowTextureID = desc->id;
+    pvfb->state->drawRequested = TRUE;
+    lorieRequestLockRelease();
+    lorieWakeRenderer();
+
+    if (lorieServerDebugEnabled)
+        log(INFO, "DRI3: imported AHardwareBuffer flip %llu %ux%u -> root",
+            (unsigned long long) desc->id, desc->width, desc->height);
     return TRUE;
 }
 
@@ -962,6 +977,11 @@ void loriePresentAfterFlip(__unused RRCrtcPtr crtc, uint64_t event_id, uint64_t 
     // adds some delay which may be easily avoided this way.
     static BoxRec box = { 0, 0, 1, 1 }; // lorieRedraw only checks if it is empty or not.
     RegionReset(DamageRegion(pvfb->damage), &box);
+    /* The damage object is registered on the screen pixmap, which a flip no
+     * longer touches. Request the root redraw explicitly instead of depending
+     * on lorieCollectDamage seeing that region. */
+    pvfb->state->drawRequested = TRUE;
+    lorieWakeRenderer();
     pvfb->current_msc = min(pvfb->current_msc + 1, target_msc);
     present_event_notify(event_id, ust, pvfb->current_msc);
 }
@@ -1154,8 +1174,32 @@ static int lorieGetFormats(__unused ScreenPtr screen, CARD32 *num_formats, CARD3
     return TRUE;
 }
 
+/* 1255 is Termux:X11's private AHardwareBuffer-over-Unix-socket transport.
+ * It is not a memory layout: clients still allocate a linear render target,
+ * but advertising it lets DRI3 negotiation keep the AHB path instead of
+ * falling back to a raw fd (modifier 0). */
+#define LORIE_AHARDWAREBUFFER_SOCKET_MODIFIER 1255ULL
+
+static uint64_t lorieSupportedModifiers[] = {
+        LORIE_AHARDWAREBUFFER_SOCKET_MODIFIER,
+        DRM_FORMAT_MOD_LINEAR,
+};
+
 static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_t *num_modifiers, uint64_t **modifiers) {
-    static uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
+    if (format != DRM_FORMAT_ARGB8888 && format != DRM_FORMAT_XRGB8888) {
+        *num_modifiers = 0;
+        *modifiers = NULL;
+        return TRUE;
+    }
+
+    *num_modifiers = sizeof(lorieSupportedModifiers) / sizeof(lorieSupportedModifiers[0]);
+    *modifiers = lorieSupportedModifiers;
+    return TRUE;
+}
+
+static int lorieGetDrawableModifiers(__unused DrawablePtr drawable, uint32_t format,
+                                     uint32_t *num_modifiers, uint64_t **modifiers) {
+    uint64_t *copy;
 
     if (format != DRM_FORMAT_ARGB8888 && format != DRM_FORMAT_XRGB8888) {
         *num_modifiers = 0;
@@ -1163,8 +1207,14 @@ static int lorieGetModifiers(__unused ScreenPtr screen, uint32_t format, uint32_
         return TRUE;
     }
 
-    *num_modifiers = 1;
-    *modifiers = &modifier;
+    /* DRI3 takes ownership of this array. */
+    copy = malloc(sizeof(lorieSupportedModifiers));
+    if (!copy)
+        return FALSE;
+
+    memcpy(copy, lorieSupportedModifiers, sizeof(lorieSupportedModifiers));
+    *num_modifiers = sizeof(lorieSupportedModifiers) / sizeof(lorieSupportedModifiers[0]);
+    *modifiers = copy;
     return TRUE;
 }
 
@@ -1174,7 +1224,7 @@ static dri3_screen_info_rec lorieDri3Info = {
         .pixmap_from_fds = loriePixmapFromFds,
         .get_formats = lorieGetFormats,
         .get_modifiers = lorieGetModifiers,
-        .get_drawable_modifiers = FalseNoop
+        .get_drawable_modifiers = lorieGetDrawableModifiers
 };
 
 static GLboolean drawableSwapBuffers(unused ClientPtr client, unused __GLXdrawable * drawable) { return TRUE; }

@@ -1,0 +1,74 @@
+# Copiar como .github/workflows/direct-flip-build.yml en el fork.
+# Basado en .github/workflows/debug_build.yml de termux/termux-x11
+# (commit 85558c02207a1afd4cb604f06d37e4ba1d11a365).
+# No publica releases: solo produce el APK de depuración como artefacto.
+name: Build direct-flip AHB fork
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: "Build direct-flip (standalone debug)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+          fetch-depth: 1
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6.4.1
+
+      - name: Java setup (Temurin 17)
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Restore cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            .git/modules
+          key: ${{ runner.os }}-gradle-direct-flip-${{ hashFiles('**/*.gradle*', '.gitmodules') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-direct-flip-
+            ${{ runner.os }}-gradle-
+
+      - name: Fetch submodules
+        run: git submodule update --init --recursive --jobs 8 --depth 1
+
+      # El parche se entrega en ci/termux-x11-direct-flip/ dentro del fork.
+      - name: Apply direct-flip server patch
+        run: |
+          git apply --check ci/termux-x11-direct-flip/0001-lorie-direct-flip-root-ahb.patch
+          git apply ci/termux-x11-direct-flip/0001-lorie-direct-flip-root-ahb.patch
+
+      # Coexistencia con el Termux:X11 instalado: another applicationId.
+      # El CLASS_ID de shell-loader sigue apuntando a com.termux.x11.CmdEntryPoint
+      # porque el namespaceJava no cambia.
+      - name: Use a separate applicationId
+        run: |
+          sed -i 's/applicationId "com.termux.x11"/applicationId "com.termux.x11.gpu"/' lorie-app/build.gradle
+          sed -i 's/ext.targetApplicationId = "com.termux.x11"/ext.targetApplicationId = "com.termux.x11.gpu"/' shell-loader/build.gradle
+          grep -n 'applicationId' lorie-app/build.gradle
+          grep -n 'targetApplicationId =' shell-loader/build.gradle
+
+      # AGP 9.3.1 (build.gradle), Gradle 9.9.3 (gradle-wrapper.properties) y
+      # NDK 29.0.14206865 (lorie/version.gradle) ya están fijados en el repo.
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload standalone debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: termux-x11-gpu-direct-flip-debug
+          path: ./lorie-app/build/outputs/apk/standalone/debug/termux-x11-universal-debug.apk
+          if-no-files-found: error
